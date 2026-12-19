@@ -103,6 +103,9 @@ object CallManager {
 
     fun reject(call: Call) = call.reject(false, null)
 
+    /** Rejects the call and lets the system send [text] to the caller by SMS. */
+    fun rejectWithMessage(call: Call, text: String) = call.reject(true, text)
+
     fun hangup(call: Call) {
         if (call.state == Call.STATE_RINGING) reject(call) else call.disconnect()
     }

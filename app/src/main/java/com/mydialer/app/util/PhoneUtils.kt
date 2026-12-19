@@ -42,5 +42,16 @@ object PhoneUtils {
         }
     }
 
+    /** Digits of the national format ("01921171232" for "+8801921171232"), or null if not a valid number. */
+    fun nationalDigits(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            val parsed = util.parse(raw, region)
+            if (util.isValidNumber(parsed)) digits(util.format(parsed, PhoneNumberFormat.NATIONAL)) else null
+        } catch (e: NumberParseException) {
+            null
+        }
+    }
+
     fun digits(s: String): String = s.filter { it.isDigit() }
 }

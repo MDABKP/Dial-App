@@ -25,7 +25,10 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -41,12 +44,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mydialer.app.R
+import com.mydialer.app.data.AppSettings
 import com.mydialer.app.ui.Avatar
 import com.mydialer.app.ui.CallGreen
 import com.mydialer.app.ui.CallRed
@@ -58,6 +63,8 @@ fun InCallScreen(onFinish: () -> Unit) {
     val calls by CallManager.state.collectAsState()
     val audio by CallManager.audio.collectAsState()
     var keypad by remember { mutableStateOf(false) }
+    var showReplies by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     // Close once the last call is gone (short grace period so "Call ended" is visible).
     LaunchedEffect(calls.isEmpty()) {
@@ -104,7 +111,18 @@ fun InCallScreen(onFinish: () -> Unit) {
                 RingingControls(
                     onDecline = { CallManager.reject(main.call) },
                     onAnswer = { CallManager.answer(main.call) },
+                    onSms = { showReplies = true },
                 )
+                if (showReplies) {
+                    QuickReplyDialog(
+                        replies = remember { AppSettings.get(context).quickReplyList() },
+                        onPick = { text ->
+                            showReplies = false
+                            CallManager.rejectWithMessage(main.call, text)
+                        },
+                        onDismiss = { showReplies = false },
+                    )
+                }
             } else {
                 if (keypad) {
                     DtmfPad { CallManager.dtmf(main.call, it) }
@@ -208,11 +226,56 @@ private fun OtherCallBanner(other: CallManager.CallUi) {
 }
 
 @Composable
-private fun RingingControls(onDecline: () -> Unit, onAnswer: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        BigRoundButton(CallRed, Icons.Filled.CallEnd, "Decline", onDecline)
-        BigRoundButton(CallGreen, Icons.Filled.Call, "Answer", onAnswer)
+private fun RingingControls(onDecline: () -> Unit, onAnswer: () -> Unit, onSms: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            BigRoundButton(CallRed, Icons.Filled.CallEnd, "Decline", onDecline)
+            BigRoundButton(CallGreen, Icons.Filled.Call, "Answer", onAnswer)
+        }
+        Spacer(Modifier.height(24.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color(0x33FFFFFF))
+                .clickable(onClick = onSms)
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+        ) {
+            Text("SMS reply", color = Color.White, fontSize = 15.sp)
+        }
     }
+}
+
+/** Pick a ready-made text (or write one) to send while declining the call. */
+@Composable
+private fun QuickReplyDialog(replies: List<String>, onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    var custom by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Decline with a message") },
+        text = {
+            Column {
+                replies.forEach { reply ->
+                    Text(
+                        reply,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(reply) }
+                            .padding(vertical = 12.dp),
+                    )
+                }
+                OutlinedTextField(
+                    value = custom,
+                    onValueChange = { custom = it },
+                    placeholder = { Text("Write your own") },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onPick(custom.trim()) }, enabled = custom.isNotBlank()) { Text("Send") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

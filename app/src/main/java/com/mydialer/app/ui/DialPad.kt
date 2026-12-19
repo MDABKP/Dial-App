@@ -3,19 +3,26 @@ package com.mydialer.app.ui
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,6 +32,7 @@ import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.Voicemail
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -41,20 +49,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.mydialer.app.data.AppSettings
 
-private data class PadKeyDef(val digit: String, val letters: String)
+private class Key(val digit: String, val letters: String)
 
 private val keyRows = listOf(
-    listOf(PadKeyDef("1", ""), PadKeyDef("2", "ABC"), PadKeyDef("3", "DEF")),
-    listOf(PadKeyDef("4", "GHI"), PadKeyDef("5", "JKL"), PadKeyDef("6", "MNO")),
-    listOf(PadKeyDef("7", "PQRS"), PadKeyDef("8", "TUV"), PadKeyDef("9", "WXYZ")),
-    listOf(PadKeyDef("*", ","), PadKeyDef("0", "+"), PadKeyDef("#", ";")),
+    listOf(Key("1", ""), Key("2", "ABC"), Key("3", "DEF")),
+    listOf(Key("4", "GHI"), Key("5", "JKL"), Key("6", "MNO")),
+    listOf(Key("7", "PQRS"), Key("8", "TUV"), Key("9", "WXYZ")),
+    listOf(Key("*", ","), Key("0", "+"), Key("#", ";")),
 )
 
-private val KeyHeight = 55.dp
-
-private fun dtmfTone(digit: String): Int? = when (digit) {
+private fun toneFor(digit: String): Int = when (digit) {
     "0" -> ToneGenerator.TONE_DTMF_0
     "1" -> ToneGenerator.TONE_DTMF_1
     "2" -> ToneGenerator.TONE_DTMF_2
@@ -66,143 +71,134 @@ private fun dtmfTone(digit: String): Int? = when (digit) {
     "8" -> ToneGenerator.TONE_DTMF_8
     "9" -> ToneGenerator.TONE_DTMF_9
     "*" -> ToneGenerator.TONE_DTMF_S
-    "#" -> ToneGenerator.TONE_DTMF_P
-    else -> null
+    else -> ToneGenerator.TONE_DTMF_P
 }
 
 /**
- * The always-open dial pad panel. Drag the handle down (or press the keypad button) to hide it.
- * Long-press: 0 = "+", 1 = voicemail, 2-9 = speed dial.
+ * The bottom dial pad panel: rounded top, drag handle, pill keys, and a bottom row with
+ * hide / call / backspace. [bottomSpace] is the room kept free for the floating tab pill.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun DialPad(
+fun DialPanel(
     number: String,
     simBadge: String?,
+    showLetters: Boolean,
+    keyTone: Boolean,
+    haptic: Boolean,
     onNumberChange: (String) -> Unit,
     onCall: () -> Unit,
+    onCallOtherSim: (() -> Unit)?,
     onHide: () -> Unit,
-    onSpeedDial: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val view = LocalView.current
-    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_DTMF, 80) }.getOrNull() }
+    val tone = remember { runCatching { ToneGenerator(AudioManager.STREAM_DTMF, 70) }.getOrNull() }
     DisposableEffect(Unit) { onDispose { tone?.release() } }
 
-    fun feedback(digit: String) {
-        if (AppSettings.hapticKeys) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        if (AppSettings.keyTones) dtmfTone(digit)?.let { runCatching { tone?.startTone(it, 120) } }
+    fun feedback(digit: String?) {
+        if (haptic) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        if (keyTone && digit != null) tone?.startTone(toneFor(digit), 120)
     }
 
-    val panelShape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(panelShape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(DialColors.panelTop, MaterialTheme.colorScheme.background),
-                ),
-            ),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    val keyColor = MaterialTheme.colorScheme.surfaceVariant
+    val onSurface = MaterialTheme.colorScheme.onSurface
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
+        color = Color.Transparent,
     ) {
-        // Drag handle: swipe down to hide the pad.
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(30.dp)
-                .pointerInput(Unit) {
-                    var total = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { total = 0f },
-                        onDragEnd = { if (total > 30f) onHide() },
-                        onDragCancel = {},
-                        onVerticalDrag = { _, dy -> total += dy },
-                    )
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                Modifier.size(width = 40.dp, height = 4.dp).clip(CircleShape).background(DialColors.handle),
-            )
-        }
-
-        // Typed number (only takes space while something is typed).
-        if (number.isNotEmpty()) {
-            Text(
-                text = number,
-                fontSize = when {
-                    number.length > 16 -> 22.sp
-                    number.length > 12 -> 28.sp
-                    else -> 36.sp
-                },
-                fontWeight = FontWeight.Light,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
-            )
-        }
-
         Column(
-            modifier = Modifier.fillMaxWidth().padding(start = 27.dp, end = 27.dp, top = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(11.dp),
+            modifier = Modifier
+                .background(
+                    Brush.verticalGradient(
+                        listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.background),
+                    ),
+                )
+                .padding(horizontal = 27.dp)
+                .animateContentSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            keyRows.forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    row.forEach { key ->
-                        PadKey(
-                            key = key,
-                            modifier = Modifier.weight(1f),
-                            onTap = {
-                                feedback(key.digit)
-                                onNumberChange(number + key.digit)
-                            },
-                            onHold = when (key.digit) {
-                                "0" -> {
-                                    { feedback("0"); onNumberChange("$number+") }
-                                }
-                                "*", "#" -> null
-                                else -> {
-                                    { feedback(key.digit); onSpeedDial(key.digit) }
-                                }
-                            },
-                        )
+            // Drag handle: tap or drag down to hide
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { _, dy -> if (dy > 8f) onHide() }
                     }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(9.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .clickable(onClick = onHide),
+                contentAlignment = Alignment.Center,
             ) {
                 Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(KeyHeight)
+                    Modifier
+                        .width(40.dp)
+                        .height(4.dp)
                         .clip(CircleShape)
-                        .background(DialColors.key)
-                        .combinedClickable(onClick = onHide),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.Dialpad, contentDescription = "Hide dial pad", modifier = Modifier.size(26.dp))
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)),
+                )
+            }
+
+            if (number.isNotEmpty()) {
+                Text(
+                    text = number,
+                    fontSize = when {
+                        number.length > 16 -> 22.sp
+                        number.length > 12 -> 28.sp
+                        else -> 36.sp
+                    },
+                    fontWeight = FontWeight.Light,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    color = onSurface,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                keyRows.forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                        row.forEach { key ->
+                            PadButton(
+                                color = keyColor,
+                                onClick = {
+                                    feedback(key.digit)
+                                    onNumberChange(number + key.digit)
+                                },
+                                onLongClick = if (key.digit == "0") {
+                                    {
+                                        feedback(null)
+                                        onNumberChange("$number+")
+                                    }
+                                } else {
+                                    null
+                                },
+                            ) {
+                                KeyLabel(key, showLetters)
+                            }
+                        }
+                    }
                 }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(KeyHeight)
-                        .clip(CircleShape)
-                        .background(CallGreen)
-                        .combinedClickable(onClick = onCall),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(width = 40.dp, height = 36.dp)) {
+
+                Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    PadButton(color = keyColor, onClick = onHide) {
+                        Icon(Icons.Filled.Dialpad, contentDescription = "Hide dial pad", tint = onSurface)
+                    }
+                    PadButton(
+                        color = CallGreen,
+                        onClick = {
+                            feedback(null)
+                            onCall()
+                        },
+                        onLongClick = onCallOtherSim,
+                    ) {
                         Icon(
                             Icons.Filled.Call,
                             contentDescription = "Call",
                             tint = Color.White,
-                            modifier = Modifier.size(30.dp).align(Alignment.BottomStart),
+                            modifier = Modifier.size(30.dp),
                         )
                         if (simBadge != null) {
                             Text(
@@ -210,76 +206,86 @@ fun DialPad(
                                 color = Color.White,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.align(Alignment.TopEnd),
+                                modifier = Modifier.offset(x = 18.dp, y = (-14).dp),
                             )
                         }
                     }
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(KeyHeight)
-                        .clip(CircleShape)
-                        .background(DialColors.key)
-                        .combinedClickable(
-                            onClick = { onNumberChange(number.dropLast(1)) },
-                            onLongClick = { onNumberChange("") },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Delete")
+                    PadButton(
+                        color = keyColor,
+                        onClick = {
+                            feedback(null)
+                            onNumberChange(number.dropLast(1))
+                        },
+                        onLongClick = { onNumberChange("") },
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Delete", tint = onSurface)
+                    }
                 }
             }
+
+            // Room for the floating Calls / Contacts pill that overlaps the panel
+            Spacer(Modifier.navigationBarsPadding().height(80.dp))
         }
-        Box(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun KeyLabel(key: Key, showLetters: Boolean) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        if (key.digit == "*") {
+            // The asterisk glyph sits high in the font; enlarge and nudge it so it looks centred like the digits.
+            Text(
+                "*",
+                fontSize = 44.sp,
+                fontWeight = FontWeight.Light,
+                lineHeight = 32.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.offset(y = 7.dp),
+            )
+        } else {
+            Text(
+                key.digit,
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Light,
+                lineHeight = 32.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        if (key.digit == "1") {
+            Icon(
+                Icons.Filled.Voicemail,
+                contentDescription = "Voicemail",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(15.dp),
+            )
+        } else if (showLetters && key.letters.isNotEmpty()) {
+            Text(
+                key.letters,
+                fontSize = 11.sp,
+                lineHeight = 12.sp,
+                letterSpacing = 0.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PadKey(
-    key: PadKeyDef,
-    modifier: Modifier,
-    onTap: () -> Unit,
-    onHold: (() -> Unit)?,
+private fun RowScope.PadButton(
+    color: Color,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
-        modifier = modifier
-            .height(KeyHeight)
+        modifier = Modifier
+            .weight(1f)
+            .height(55.dp)
             .clip(CircleShape)
-            .background(DialColors.key)
-            .combinedClickable(onClick = onTap, onLongClick = onHold),
+            .background(color)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (key.digit == "*") {
-                // The asterisk glyph sits high in the font; enlarge and nudge it so it looks centred like the digits.
-                Text(
-                    "*",
-                    fontSize = 44.sp,
-                    fontWeight = FontWeight.Light,
-                    lineHeight = 32.sp,
-                    modifier = Modifier.offset(y = 7.dp),
-                )
-            } else {
-                Text(key.digit, fontSize = 32.sp, fontWeight = FontWeight.Light, lineHeight = 32.sp)
-            }
-            if (key.digit == "1") {
-                Icon(
-                    Icons.Filled.Voicemail,
-                    contentDescription = "Voicemail",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(15.dp),
-                )
-            } else if (key.letters.isNotEmpty()) {
-                Text(
-                    key.letters,
-                    fontSize = 11.sp,
-                    lineHeight = 12.sp,
-                    letterSpacing = 0.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
+        content = content,
+    )
 }

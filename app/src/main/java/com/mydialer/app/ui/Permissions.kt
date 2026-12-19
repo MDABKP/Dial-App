@@ -17,7 +17,8 @@ object Perms {
 
     /** Everything we ask for; notifications are optional but needed for incoming-call banners. */
     fun all(): Array<String> =
-        if (Build.VERSION.SDK_INT >= 33) core + Manifest.permission.POST_NOTIFICATIONS else core
+        (if (Build.VERSION.SDK_INT >= 33) core + Manifest.permission.POST_NOTIFICATIONS else core) +
+            Manifest.permission.WRITE_CALL_LOG
 
     fun coreGranted(context: Context): Boolean = core.all {
         ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED

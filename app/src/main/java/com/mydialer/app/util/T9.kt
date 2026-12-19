@@ -2,90 +2,169 @@ package com.mydialer.app.util
 
 import com.mydialer.app.data.Contact
 
-/** A contact that matched what was typed on the dial pad. */
-data class ContactMatch(
-    val contact: Contact,
-    /** Range of the name (inclusive) that matched the typed keys, for highlighting. */
-    val nameRange: IntRange?,
-    /** The number to show / call: the matching one, or the first. */
-    val number: String,
-)
-
 /**
- * Classic phone-keypad (T9) matching: 2=ABC 3=DEF 4=GHI 5=JKL 6=MNO 7=PQRS 8=TUV 9=WXYZ.
- * Typing 6-2-7 finds "Masum" (M=6, A=2, S=7).
+ * T9 matching: the digits typed on the dial pad are compared with the letters printed under the keys,
+ * so "6 2 7 8 6" finds "Masum" and "6 8" finds "Masum Vai" by initials. Numbers are matched too.
  */
 object T9 {
+    private const val MAP = "22233344455566677778889999" // a..z
 
-    private fun digitFor(c: Char): Char? = when (c.lowercaseChar()) {
-        in 'a'..'c' -> '2'
-        in 'd'..'f' -> '3'
-        in 'g'..'i' -> '4'
-        in 'j'..'l' -> '5'
-        in 'm'..'o' -> '6'
-        in 'p'..'s' -> '7'
-        in 't'..'v' -> '8'
-        in 'w'..'z' -> '9'
-        in '0'..'9' -> c
-        else -> null
+    fun digitOf(c: Char): Char? {
+        val l = c.lowercaseChar()
+        return when {
+            l in 'a'..'z' -> MAP[l - 'a']
+            l in '0'..'9' -> l
+            else -> null
+        }
     }
 
-    private class Compiled(val digits: String, val origIdx: IntArray, val wordStart: BooleanArray)
+    /** A number in a searchable form. index i of [form] corresponds to digit i + [offset] of the original. */
+    class NumForm(val number: String, val form: String, val offset: Int, val minIdx: Int)
 
-    private fun compile(name: String): Compiled {
-        val sb = StringBuilder()
+    class Indexed(
+        val contact: Contact,
+        val chars: IntArray, // position in the name of each letter/digit
+        val digits: String, // T9 digit of each of those characters
+        val wordStarts: IntArray, // where each word starts inside chars/digits
+        val wordEnds: IntArray, // exclusive
+        val forms: List<NumForm>,
+    )
+
+    class Hit(
+        val contact: Contact,
+        val score: Int,
+        val nameChars: IntArray?, // name positions to highlight
+        val number: String?, // number to show under the name
+        val numberDigitIdx: IntArray?, // digit positions (of that number) to highlight
+    )
+
+    fun index(contacts: List<Contact>): List<Indexed> = contacts.map { build(it) }
+
+    private fun build(c: Contact): Indexed {
         val idx = ArrayList<Int>()
-        val starts = ArrayList<Boolean>()
-        var boundary = true
-        name.forEachIndexed { i, ch ->
-            if (ch.isLetterOrDigit()) {
-                sb.append(digitFor(ch) ?: '?') // letters outside A-Z never match a key
+        val dig = StringBuilder()
+        val starts = ArrayList<Int>()
+        val ends = ArrayList<Int>()
+        var inWord = false
+        c.name.forEachIndexed { i, ch ->
+            val d = digitOf(ch)
+            if (d != null) {
+                if (!inWord) {
+                    starts.add(idx.size)
+                    inWord = true
+                }
                 idx.add(i)
-                starts.add(boundary)
-                boundary = false
-            } else {
-                boundary = true
+                dig.append(d)
+            } else if (inWord) {
+                ends.add(idx.size)
+                inWord = false
             }
         }
-        return Compiled(sb.toString(), idx.toIntArray(), starts.toBooleanArray())
-    }
+        if (inWord) ends.add(idx.size)
 
-    /** Range in [name] matching the typed [keys] (digits only), or null. */
-    fun nameMatch(name: String, keys: String, anywhere: Boolean): IntRange? {
-        if (keys.isEmpty() || keys.any { !it.isDigit() }) return null
-        val c = compile(name)
-        if (c.digits.length < keys.length) return null
-        var from = 0
-        while (true) {
-            val i = c.digits.indexOf(keys, from)
-            if (i < 0) return null
-            if (anywhere || c.wordStart[i]) return c.origIdx[i]..c.origIdx[i + keys.length - 1]
-            from = i + 1
-        }
-    }
-
-    fun search(
-        contacts: List<Contact>,
-        typed: String,
-        t9: Boolean,
-        anywhere: Boolean,
-        limit: Int = 60,
-    ): List<ContactMatch> {
-        if (typed.isEmpty()) return emptyList()
-        val qd = PhoneUtils.digits(typed)
-        val numericOnly = typed.all { it.isDigit() }
-        val byName = ArrayList<ContactMatch>()
-        val byNumber = ArrayList<ContactMatch>()
-        for (c in contacts) {
-            val range = if (t9 && numericOnly) nameMatch(c.name, typed, anywhere) else null
-            val numHit = if (qd.isNotEmpty()) c.numbers.firstOrNull { PhoneUtils.digits(it).contains(qd) } else null
-            when {
-                range != null -> byName.add(ContactMatch(c, range, numHit ?: c.numbers.first()))
-                numHit != null -> byNumber.add(ContactMatch(c, null, numHit))
+        val forms = ArrayList<NumForm>()
+        for (n in c.numbers) {
+            val d = PhoneUtils.digits(n)
+            if (d.isEmpty()) continue
+            forms.add(NumForm(n, d, 0, 0))
+            // "+8801921171232" is also findable as "01921171232"
+            val national = PhoneUtils.nationalDigits(n)
+            if (national != null && national != d) {
+                var common = 0
+                while (common < national.length && common < d.length &&
+                    national[national.length - 1 - common] == d[d.length - 1 - common]
+                ) {
+                    common++
+                }
+                if (common >= 6) {
+                    forms.add(NumForm(n, national, d.length - national.length, national.length - common))
+                }
             }
         }
-        // Names that start with the typed keys first, then the rest (list is already alphabetical).
-        val sortedNames = byName.sortedBy { if (it.nameRange!!.first == 0) 0 else 1 }
-        return (sortedNames + byNumber).take(limit)
+        return Indexed(c, idx.toIntArray(), dig.toString(), starts.toIntArray(), ends.toIntArray(), forms)
+    }
+
+    fun search(index: List<Indexed>, query: String, limit: Int = 60): List<Hit> {
+        val qd = PhoneUtils.digits(query)
+        if (qd.isEmpty()) return emptyList()
+        val nameSearch = query.all { it.isDigit() } // '+', '*' and '#' only make sense for numbers
+        val n = qd.length
+        val hits = ArrayList<Hit>()
+
+        for (ix in index) {
+            var nameScore = 0
+            var nameChars: IntArray? = null
+            if (nameSearch) {
+                if (ix.digits.startsWith(qd)) {
+                    nameScore = 100
+                    nameChars = IntArray(n) { ix.chars[it] }
+                } else {
+                    for (w in 1 until ix.wordStarts.size) {
+                        val s = ix.wordStarts[w]
+                        if (s + n <= ix.wordEnds[w] && ix.digits.startsWith(qd, s)) {
+                            nameScore = 80 - w
+                            nameChars = IntArray(n) { ix.chars[s + it] }
+                            break
+                        }
+                    }
+                    if (nameScore == 0 && n >= 2 && ix.wordStarts.size >= n) {
+                        var all = true
+                        for (i in 0 until n) {
+                            if (ix.digits[ix.wordStarts[i]] != qd[i]) {
+                                all = false
+                                break
+                            }
+                        }
+                        if (all) {
+                            nameScore = 60
+                            nameChars = IntArray(n) { ix.chars[ix.wordStarts[it]] }
+                        }
+                    }
+                }
+            }
+
+            var numScore = 0
+            var numForm: NumForm? = null
+            var numPos = 0
+            for (nf in ix.forms) {
+                val p = nf.form.indexOf(qd)
+                if (p < 0) continue
+                val sc = when {
+                    p == 0 -> 90
+                    n >= 3 && nf.form.endsWith(qd) -> 70
+                    n >= 3 -> 50
+                    else -> 0
+                }
+                if (sc > numScore) {
+                    numScore = sc
+                    numForm = nf
+                    numPos = p
+                }
+            }
+
+            val best = maxOf(nameScore, numScore)
+            if (best == 0) continue
+
+            val shownNumber = numForm?.number ?: ix.contact.numbers.firstOrNull()
+            var digitIdx: IntArray? = null
+            if (numForm != null) {
+                val list = ArrayList<Int>()
+                for (i in numPos until numPos + n) {
+                    if (i >= numForm.minIdx) list.add(i + numForm.offset)
+                }
+                digitIdx = list.toIntArray()
+            }
+            hits.add(
+                Hit(
+                    contact = ix.contact,
+                    score = best + if (ix.contact.starred) 3 else 0,
+                    nameChars = nameChars,
+                    number = shownNumber,
+                    numberDigitIdx = digitIdx,
+                ),
+            )
+        }
+        hits.sortWith(compareByDescending<Hit> { it.score }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.contact.name })
+        return if (hits.size > limit) hits.subList(0, limit).toList() else hits
     }
 }

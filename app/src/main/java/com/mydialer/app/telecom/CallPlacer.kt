@@ -7,33 +7,47 @@ import android.os.Bundle
 import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
-import android.telephony.SubscriptionManager
+import android.telephony.TelephonyManager
 
-/** Thin wrapper over TelecomManager for placing calls and choosing a SIM. */
+/** Thin wrapper over TelecomManager for placing calls and listing SIMs. */
 @SuppressLint("MissingPermission")
 object CallPlacer {
+
+    /** A calling SIM. [slot] is 1-based, in the order the system lists the accounts. */
+    data class SimInfo(val handle: PhoneAccountHandle, val slot: Int, val label: String)
 
     private fun tm(context: Context): TelecomManager? =
         context.getSystemService(TelecomManager::class.java)
 
-    fun accounts(context: Context): List<PhoneAccountHandle> = try {
-        tm(context)?.callCapablePhoneAccounts.orEmpty()
-    } catch (e: SecurityException) {
-        emptyList()
+    /** Accounts that can place calls, SIM-backed ones first choice. Empty without READ_PHONE_STATE. */
+    fun accounts(context: Context): List<PhoneAccountHandle> {
+        val telecom = tm(context) ?: return emptyList()
+        return try {
+            val all = telecom.callCapablePhoneAccounts.orEmpty()
+            val sims = all.filter {
+                telecom.getPhoneAccount(it)?.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION) == true
+            }
+            sims.ifEmpty { all }
+        } catch (e: SecurityException) {
+            emptyList()
+        }
     }
 
-    /** The SIM chosen in system settings as the calling default, or null when set to "ask every time". */
-    fun defaultAccount(context: Context): PhoneAccountHandle? = try {
-        tm(context)?.getDefaultOutgoingPhoneAccount(PhoneAccount.SCHEME_TEL)
-    } catch (e: SecurityException) {
-        null
+    fun sims(context: Context): List<SimInfo> {
+        val telephony = context.getSystemService(TelephonyManager::class.java)
+        return accounts(context).mapIndexed { i, handle ->
+            val carrier = try {
+                telephony?.createForPhoneAccountHandle(handle)?.simOperatorName
+            } catch (e: Exception) {
+                null
+            }
+            val label = buildString {
+                append("SIM ").append(i + 1)
+                if (!carrier.isNullOrBlank()) append(" · ").append(carrier)
+            }
+            SimInfo(handle, i + 1, label)
+        }
     }
-
-    fun label(context: Context, handle: PhoneAccountHandle): String = try {
-        tm(context)?.getPhoneAccount(handle)?.label?.toString()
-    } catch (e: SecurityException) {
-        null
-    } ?: "SIM"
 
     /** Returns false if the call could not be started (e.g. permission revoked). */
     fun place(context: Context, number: String, handle: PhoneAccountHandle?): Boolean {
@@ -46,27 +60,4 @@ object CallPlacer {
             false
         }
     }
-
-    /** Stable key for storing a SIM choice in settings. */
-    fun key(handle: PhoneAccountHandle): String = "${handle.componentName.flattenToString()}/${handle.id}"
-
-    /** call-log PHONE_ACCOUNT_ID (subscription id or ICCID) -> physical SIM slot, 1-based. */
-    fun slotMap(context: Context): Map<String, Int> = try {
-        val map = HashMap<String, Int>()
-        context.getSystemService(SubscriptionManager::class.java)
-            ?.activeSubscriptionInfoList
-            ?.forEach { info ->
-                val slot = info.simSlotIndex + 1
-                map[info.subscriptionId.toString()] = slot
-                val icc = info.iccId
-                if (!icc.isNullOrBlank()) map[icc] = slot
-            }
-        map
-    } catch (e: Exception) {
-        emptyMap()
-    }
-
-    /** 1-based SIM slot for a calling account, or 0 when unknown. */
-    fun slotOf(context: Context, handle: PhoneAccountHandle?): Int =
-        if (handle == null) 0 else slotMap(context)[handle.id] ?: 0
 }
