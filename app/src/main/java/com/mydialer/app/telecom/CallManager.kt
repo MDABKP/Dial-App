@@ -155,7 +155,7 @@ object CallManager {
     private fun priority(state: Int): Int = when (state) {
         Call.STATE_RINGING -> 0
         Call.STATE_ACTIVE, Call.STATE_DIALING, Call.STATE_CONNECTING,
-        Call.STATE_SELECT_PHONE_ACCOUNT, Call.STATE_NEW, Call.STATE_PRE_DIAL_WAIT -> 1
+        Call.STATE_SELECT_PHONE_ACCOUNT, Call.STATE_NEW -> 1
         Call.STATE_HOLDING -> 2
         else -> 3
     }

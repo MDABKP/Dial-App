@@ -166,7 +166,7 @@ private fun StatusText(ui: CallManager.CallUi) {
     }
     val text = when (ui.state) {
         Call.STATE_RINGING -> "Incoming call"
-        Call.STATE_DIALING, Call.STATE_CONNECTING, Call.STATE_NEW, Call.STATE_PRE_DIAL_WAIT -> "Calling…"
+        Call.STATE_DIALING, Call.STATE_CONNECTING, Call.STATE_NEW -> "Calling…"
         Call.STATE_SELECT_PHONE_ACCOUNT -> "Choosing SIM…"
         Call.STATE_ACTIVE -> {
             val secs = if (ui.connectTimeMillis > 0) ((now - ui.connectTimeMillis) / 1000).coerceAtLeast(0) else 0
