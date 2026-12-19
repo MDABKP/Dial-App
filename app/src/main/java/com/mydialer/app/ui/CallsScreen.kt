@@ -1,18 +1,16 @@
 package com.mydialer.app.ui
 
 import android.provider.CallLog
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,15 +19,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.CallMade
-import androidx.compose.material.icons.automirrored.filled.CallMissed
-import androidx.compose.material.icons.automirrored.filled.CallReceived
-import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,14 +36,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mydialer.app.R
+import com.mydialer.app.data.AppSettings
 import com.mydialer.app.data.CallEntry
+import com.mydialer.app.util.ContactMatch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -60,15 +55,17 @@ import java.util.Locale
 @Composable
 fun CallsScreen(
     entries: List<CallEntry>,
-    tapToCall: Boolean,
+    dialText: String,
+    matches: List<ContactMatch>,
+    searching: Boolean,
+    onSearchingChange: (Boolean) -> Unit,
     onCall: (String) -> Unit,
-    onCallWith: (String) -> Unit,
     onInfo: (CallEntry) -> Unit,
+    onAddContact: (String?) -> Unit,
     onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var missedOnly by rememberSaveable { mutableStateOf(false) }
-    var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
 
     val shown = remember(entries, missedOnly, query) {
@@ -83,10 +80,7 @@ fun CallsScreen(
                 singleLine = true,
                 placeholder = { Text("Search calls") },
                 leadingIcon = {
-                    IconButton(onClick = {
-                        searching = false
-                        query = ""
-                    }) {
+                    IconButton(onClick = { onSearchingChange(false); query = "" }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -105,126 +99,170 @@ fun CallsScreen(
             )
         } else {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp, top = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Calls", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
-                FilterChip(selected = !missedOnly, onClick = { missedOnly = false }, label = { Text("All") })
+                Spacer(Modifier.weight(1f))
+                SegmentedPill(
+                    options = listOf("All", "Missed"),
+                    selected = if (missedOnly) 1 else 0,
+                    onSelect = { missedOnly = it == 1 },
+                )
                 Spacer(Modifier.width(8.dp))
-                FilterChip(selected = missedOnly, onClick = { missedOnly = true }, label = { Text("Missed") })
-                IconButton(onClick = { searching = true }) {
-                    Icon(Icons.Filled.Search, contentDescription = "Search")
-                }
-                OverflowMenu(onSettings)
+                HeaderActions(
+                    onSearch = { onSearchingChange(true) },
+                    onAddContact = { onAddContact(null) },
+                    onSettings = onSettings,
+                )
             }
-        }
-
-        if (shown.isEmpty()) {
             Text(
-                "No calls",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth().padding(32.dp),
+                "Calls",
+                fontSize = 40.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 18.dp, top = 12.dp, bottom = 12.dp),
             )
         }
 
-        val bottom = 96.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottom),
-        ) {
-            items(shown, key = { it.id }) { entry ->
-                CallRow(
-                    entry = entry,
-                    onClick = { if (tapToCall) onCall(entry.number) else onInfo(entry) },
-                    onLongClick = { onCallWith(entry.number) },
-                    onInfo = { onInfo(entry) },
+        if (dialText.isNotEmpty() && !searching) {
+            DialMatches(
+                dialText = dialText,
+                matches = matches,
+                onCall = onCall,
+                onAddContact = { onAddContact(it) },
+            )
+        } else {
+            if (shown.isEmpty()) {
+                Text(
+                    "No calls",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(18.dp),
                 )
+            }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                items(shown, key = { it.id }) { entry ->
+                    CallRow(entry, onCall = { onCall(entry.number) }, onInfo = { onInfo(entry) })
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CallRow(
-    entry: CallEntry,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onInfo: () -> Unit,
-) {
+private fun CallRow(entry: CallEntry, onCall: () -> Unit, onInfo: () -> Unit) {
     val missed = entry.isMissed
-    val (icon, desc) = directionIcon(entry.type)
     val tint = if (missed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
     val title = entry.name
         ?: entry.displayNumber.ifBlank { stringResource(R.string.private_number) }
     val countSuffix = if (entry.count > 1) " (${entry.count})" else ""
+    val subtitle = if (entry.name != null) entry.displayNumber else ""
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(start = 20.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = desc, tint = tint, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f)) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = entry.number.isNotBlank(), onClick = onCall)
+                .padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                title + countSuffix,
-                style = MaterialTheme.typography.titleMedium,
-                color = if (missed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                directionArrow(entry.type),
+                color = tint,
+                fontSize = 20.sp,
+                modifier = Modifier.width(28.dp),
             )
-            if (entry.simSlot > 0 || (entry.name != null && entry.displayNumber.isNotBlank())) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (entry.simSlot > 0) {
-                        SimBadge(entry.simSlot)
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    if (entry.name != null && entry.displayNumber.isNotBlank()) {
-                        Text(
-                            entry.displayNumber,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title + countSuffix,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (missed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val showSim = AppSettings.showSimBadge && entry.simSlot > 0
+                if (subtitle.isNotBlank() || showSim || entry.hd) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (showSim) {
+                            SimBadge(entry.simSlot)
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        if (entry.hd) {
+                            HdBadge()
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        if (subtitle.isNotBlank()) {
+                            Text(
+                                subtitle,
+                                fontSize = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
+            Text(
+                formatCallTime(entry.date),
+                fontSize = 16.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            IconButton(onClick = onInfo) {
+                Icon(
+                    Icons.Outlined.Info,
+                    contentDescription = "Details",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        Text(
-            formatCallTime(entry.date),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        HorizontalDivider(
+            modifier = Modifier.padding(start = 46.dp, end = 18.dp),
+            color = DialColors.divider,
         )
-        IconButton(onClick = onInfo) {
-            Icon(Icons.Filled.Info, contentDescription = "Details", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }
 
 @Composable
-internal fun SimBadge(slot: Int) {
+private fun SimBadge(slot: Int) {
     Box(
         modifier = Modifier
-            .size(16.dp)
-            .background(MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(4.dp)),
+            .size(17.dp)
+            .clip(RoundedCornerShape(4.dp))
+            .background(MaterialTheme.colorScheme.onSurfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             slot.toString(),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.background,
-            fontSize = 10.sp,
         )
     }
 }
 
-internal fun directionIcon(type: Int): Pair<ImageVector, String> = when (type) {
-    CallLog.Calls.OUTGOING_TYPE -> Icons.AutoMirrored.Filled.CallMade to "Outgoing"
-    CallLog.Calls.MISSED_TYPE -> Icons.AutoMirrored.Filled.CallMissed to "Missed"
-    CallLog.Calls.REJECTED_TYPE, CallLog.Calls.BLOCKED_TYPE -> Icons.Filled.Block to "Rejected"
-    else -> Icons.AutoMirrored.Filled.CallReceived to "Incoming"
+@Composable
+private fun HdBadge() {
+    Box(
+        modifier = Modifier
+            .border(1.dp, MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(3.dp))
+            .padding(horizontal = 3.dp, vertical = 1.dp),
+    ) {
+        Text(
+            "HD",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private fun directionArrow(type: Int): String = when (type) {
+    CallLog.Calls.OUTGOING_TYPE -> "↖"
+    CallLog.Calls.MISSED_TYPE -> "↙"
+    CallLog.Calls.REJECTED_TYPE, CallLog.Calls.BLOCKED_TYPE -> "⊘"
+    else -> "↘"
 }
 
 /** Time today, "Yesterday", then M/d, then M/d/yy for other years. */

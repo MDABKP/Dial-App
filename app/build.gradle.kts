@@ -21,8 +21,6 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
-        // GitHub Actions sets GITHUB_REPOSITORY (owner/name); the app checks that repo's Releases for updates.
-        buildConfigField("String", "UPDATE_REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: ""}\"")
     }
 
     signingConfigs {
@@ -59,7 +57,6 @@ android {
     }
     buildFeatures {
         compose = true
-        buildConfig = true
     }
     lint {
         abortOnError = false

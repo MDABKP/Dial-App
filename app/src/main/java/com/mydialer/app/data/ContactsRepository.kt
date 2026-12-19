@@ -44,7 +44,7 @@ object ContactsRepository {
         val numbers = LinkedHashMap<String, String>()
     }
 
-    fun load(context: Context): List<Contact> {
+    fun load(context: Context, sortByLast: Boolean = false): List<Contact> {
         if (!hasPermission(context)) return emptyList()
         val accs = LinkedHashMap<Long, Acc>()
         val projection = arrayOf(
@@ -61,7 +61,7 @@ object ContactsRepository {
                 projection,
                 null,
                 null,
-                "${Phone.DISPLAY_NAME_PRIMARY} COLLATE LOCALIZED ASC",
+                "${if (sortByLast) Phone.SORT_KEY_ALTERNATIVE else Phone.SORT_KEY_PRIMARY} COLLATE LOCALIZED ASC",
             )?.use { c ->
                 val iId = c.getColumnIndexOrThrow(Phone.CONTACT_ID)
                 val iKey = c.getColumnIndexOrThrow(Phone.LOOKUP_KEY)

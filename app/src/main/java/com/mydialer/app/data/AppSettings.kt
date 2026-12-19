@@ -2,103 +2,93 @@ package com.mydialer.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import com.mydialer.app.BuildConfig
-import kotlin.properties.ReadWriteProperty
-import kotlin.reflect.KProperty
+import androidx.compose.runtime.setValue
 
-/** App preferences. Every property is Compose state, so the UI updates the moment a value changes. */
-class AppSettings private constructor(context: Context) {
+data class SpeedDial(val name: String, val number: String)
 
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+/** App preferences. Backed by SharedPreferences, exposed as Compose state so the UI reacts instantly. */
+object AppSettings {
+    const val THEME_SYSTEM = 0
+    const val THEME_DARK = 1
+    const val THEME_LIGHT = 2
 
-    // Dial pad
-    var dialpadOnLaunch: Boolean by boolPref("dialpad_on_launch", true)
-    var t9: Boolean by boolPref("t9", true)
-    var keyTone: Boolean by boolPref("key_tone", true)
-    var haptic: Boolean by boolPref("haptic", true)
-    var showLetters: Boolean by boolPref("show_letters", true)
+    const val SIM_SYSTEM = "system"
+    const val SIM_ASK = "ask"
 
-    // Calls
-    var tapToCall: Boolean by boolPref("tap_to_call", true)
-    var groupCalls: Boolean by boolPref("group_calls", true)
+    private var prefs: SharedPreferences? = null
 
-    /** "last" = last used SIM, "1", "2", or "ask". */
-    var simMode: String by stringPref("sim_mode", "last")
-    var lastSim: Int by intPref("last_sim", 0)
+    var t9Enabled by mutableStateOf(true); private set
+    var t9Anywhere by mutableStateOf(false); private set
+    var hapticKeys by mutableStateOf(true); private set
+    var keyTones by mutableStateOf(false); private set
+    var confirmCall by mutableStateOf(false); private set
+    var groupCalls by mutableStateOf(true); private set
+    var showSimBadge by mutableStateOf(true); private set
+    var simPref by mutableStateOf(SIM_SYSTEM); private set
+    var contactSortLast by mutableStateOf(false); private set
+    var themeMode by mutableStateOf(THEME_SYSTEM); private set
 
-    // During a call
-    var proximity: Boolean by boolPref("proximity", true)
+    /** key "2".."9" -> contact. */
+    val speedDial = mutableStateMapOf<String, SpeedDial>()
 
-    /** Messages offered by "SMS reply" on an incoming call, one per line. */
-    var quickReplies: String by stringPref(
-        "quick_replies",
-        "Can't talk right now. I'll call you back.\n" +
-            "I'm in a meeting. Will call you later.\n" +
-            "I'm driving. Will call you later.\n" +
-            "Please text me.",
-    )
-
-    // Updates (GitHub Releases)
-    var autoUpdate: Boolean by boolPref("auto_update", true)
-    var lastUpdateCheck: Long by longPref("last_update_check", 0L)
-    var updateRepo: String by stringPref("update_repo", BuildConfig.UPDATE_REPO)
-    var updateToken: String by stringPref("update_token", "")
-    var skippedVersion: String by stringPref("skipped_version", "")
-
-    // Look
-    var theme: Int by intPref("theme", THEME_SYSTEM)
-
-    fun quickReplyList(): List<String> = quickReplies.lines().map { it.trim() }.filter { it.isNotEmpty() }
-
-    private fun boolPref(key: String, default: Boolean) = object : ReadWriteProperty<Any?, Boolean> {
-        private val state = mutableStateOf(prefs.getBoolean(key, default))
-        override fun getValue(thisRef: Any?, property: KProperty<*>): Boolean = state.value
-        override fun setValue(thisRef: Any?, property: KProperty<*>, value: Boolean) {
-            state.value = value
-            prefs.edit().putBoolean(key, value).apply()
-        }
-    }
-
-    private fun intPref(key: String, default: Int) = object : ReadWriteProperty<Any?, Int> {
-        private val state = mutableStateOf(prefs.getInt(key, default))
-        override fun getValue(thisRef: Any?, property: KProperty<*>): Int = state.value
-        override fun setValue(thisRef: Any?, property: KProperty<*>, value: Int) {
-            state.value = value
-            prefs.edit().putInt(key, value).apply()
-        }
-    }
-
-    private fun longPref(key: String, default: Long) = object : ReadWriteProperty<Any?, Long> {
-        private val state = mutableStateOf(prefs.getLong(key, default))
-        override fun getValue(thisRef: Any?, property: KProperty<*>): Long = state.value
-        override fun setValue(thisRef: Any?, property: KProperty<*>, value: Long) {
-            state.value = value
-            prefs.edit().putLong(key, value).apply()
-        }
-    }
-
-    private fun stringPref(key: String, default: String) = object : ReadWriteProperty<Any?, String> {
-        private val state = mutableStateOf(prefs.getString(key, default) ?: default)
-        override fun getValue(thisRef: Any?, property: KProperty<*>): String = state.value
-        override fun setValue(thisRef: Any?, property: KProperty<*>, value: String) {
-            state.value = value
-            prefs.edit().putString(key, value).apply()
-        }
-    }
-
-    companion object {
-        const val THEME_SYSTEM = 0
-        const val THEME_DARK = 1
-        const val THEME_LIGHT = 2
-
-        @Volatile
-        private var instance: AppSettings? = null
-
-        fun get(context: Context): AppSettings =
-            instance ?: synchronized(this) {
-                instance ?: AppSettings(context.applicationContext).also { instance = it }
+    fun init(context: Context) {
+        if (prefs != null) return
+        val p = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        prefs = p
+        t9Enabled = p.getBoolean("t9Enabled", true)
+        t9Anywhere = p.getBoolean("t9Anywhere", false)
+        hapticKeys = p.getBoolean("hapticKeys", true)
+        keyTones = p.getBoolean("keyTones", false)
+        confirmCall = p.getBoolean("confirmCall", false)
+        groupCalls = p.getBoolean("groupCalls", true)
+        showSimBadge = p.getBoolean("showSimBadge", true)
+        simPref = p.getString("simPref", SIM_SYSTEM) ?: SIM_SYSTEM
+        contactSortLast = p.getBoolean("contactSortLast", false)
+        themeMode = p.getInt("themeMode", THEME_SYSTEM)
+        for (k in 2..9) {
+            val number = p.getString("speed_${k}_number", null)
+            if (!number.isNullOrBlank()) {
+                speedDial[k.toString()] = SpeedDial(p.getString("speed_${k}_name", null) ?: number, number)
             }
+        }
+    }
+
+    private fun putBool(key: String, value: Boolean) {
+        prefs?.edit()?.putBoolean(key, value)?.apply()
+    }
+
+    fun setT9Enabled(v: Boolean) { t9Enabled = v; putBool("t9Enabled", v) }
+    fun setT9Anywhere(v: Boolean) { t9Anywhere = v; putBool("t9Anywhere", v) }
+    fun setHapticKeys(v: Boolean) { hapticKeys = v; putBool("hapticKeys", v) }
+    fun setKeyTones(v: Boolean) { keyTones = v; putBool("keyTones", v) }
+    fun setConfirmCall(v: Boolean) { confirmCall = v; putBool("confirmCall", v) }
+    fun setGroupCalls(v: Boolean) { groupCalls = v; putBool("groupCalls", v) }
+    fun setShowSimBadge(v: Boolean) { showSimBadge = v; putBool("showSimBadge", v) }
+    fun setContactSortLast(v: Boolean) { contactSortLast = v; putBool("contactSortLast", v) }
+
+    fun setSimPref(v: String) {
+        simPref = v
+        prefs?.edit()?.putString("simPref", v)?.apply()
+    }
+
+    fun setThemeMode(v: Int) {
+        themeMode = v
+        prefs?.edit()?.putInt("themeMode", v)?.apply()
+    }
+
+    fun setSpeedDial(key: String, name: String, number: String) {
+        speedDial[key] = SpeedDial(name, number)
+        prefs?.edit()
+            ?.putString("speed_${key}_name", name)
+            ?.putString("speed_${key}_number", number)
+            ?.apply()
+    }
+
+    fun clearSpeedDial(key: String) {
+        speedDial.remove(key)
+        prefs?.edit()?.remove("speed_${key}_name")?.remove("speed_${key}_number")?.apply()
     }
 }
