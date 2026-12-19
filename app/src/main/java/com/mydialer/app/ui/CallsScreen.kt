@@ -1,20 +1,24 @@
 package com.mydialer.app.ui
 
 import android.provider.CallLog
-import android.text.format.DateFormat
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.CallMade
@@ -24,6 +28,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,10 +44,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.mydialer.app.R
 import com.mydialer.app.data.CallEntry
 import java.text.SimpleDateFormat
@@ -53,8 +60,11 @@ import java.util.Locale
 @Composable
 fun CallsScreen(
     entries: List<CallEntry>,
+    tapToCall: Boolean,
     onCall: (String) -> Unit,
+    onCallWith: (String) -> Unit,
     onInfo: (CallEntry) -> Unit,
+    onSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var missedOnly by rememberSaveable { mutableStateOf(false) }
@@ -73,7 +83,10 @@ fun CallsScreen(
                 singleLine = true,
                 placeholder = { Text("Search calls") },
                 leadingIcon = {
-                    IconButton(onClick = { searching = false; query = "" }) {
+                    IconButton(onClick = {
+                        searching = false
+                        query = ""
+                    }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -85,14 +98,14 @@ fun CallsScreen(
                     }
                 },
                 colors = TextFieldDefaults.colors(
-                    focusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
-                    unfocusedIndicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
                 ),
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
             )
         } else {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Calls", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
@@ -102,6 +115,7 @@ fun CallsScreen(
                 IconButton(onClick = { searching = true }) {
                     Icon(Icons.Filled.Search, contentDescription = "Search")
                 }
+                OverflowMenu(onSettings)
             }
         }
 
@@ -113,19 +127,31 @@ fun CallsScreen(
             )
         }
 
+        val bottom = 96.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 96.dp),
+            contentPadding = PaddingValues(bottom = bottom),
         ) {
             items(shown, key = { it.id }) { entry ->
-                CallRow(entry, onCall = { onCall(entry.number) }, onInfo = { onInfo(entry) })
+                CallRow(
+                    entry = entry,
+                    onClick = { if (tapToCall) onCall(entry.number) else onInfo(entry) },
+                    onLongClick = { onCallWith(entry.number) },
+                    onInfo = { onInfo(entry) },
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CallRow(entry: CallEntry, onCall: () -> Unit, onInfo: () -> Unit) {
+private fun CallRow(
+    entry: CallEntry,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onInfo: () -> Unit,
+) {
     val missed = entry.isMissed
     val (icon, desc) = directionIcon(entry.type)
     val tint = if (missed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
@@ -136,7 +162,7 @@ private fun CallRow(entry: CallEntry, onCall: () -> Unit, onInfo: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = entry.number.isNotBlank(), onClick = onCall)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(start = 20.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -150,13 +176,21 @@ private fun CallRow(entry: CallEntry, onCall: () -> Unit, onInfo: () -> Unit) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (entry.name != null && entry.displayNumber.isNotBlank()) {
-                Text(
-                    entry.displayNumber,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
+            if (entry.simSlot > 0 || (entry.name != null && entry.displayNumber.isNotBlank())) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.simSlot > 0) {
+                        SimBadge(entry.simSlot)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    if (entry.name != null && entry.displayNumber.isNotBlank()) {
+                        Text(
+                            entry.displayNumber,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
         Text(
@@ -170,7 +204,23 @@ private fun CallRow(entry: CallEntry, onCall: () -> Unit, onInfo: () -> Unit) {
     }
 }
 
-private fun directionIcon(type: Int): Pair<ImageVector, String> = when (type) {
+@Composable
+internal fun SimBadge(slot: Int) {
+    Box(
+        modifier = Modifier
+            .size(16.dp)
+            .background(MaterialTheme.colorScheme.onSurfaceVariant, RoundedCornerShape(4.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            slot.toString(),
+            color = MaterialTheme.colorScheme.background,
+            fontSize = 10.sp,
+        )
+    }
+}
+
+internal fun directionIcon(type: Int): Pair<ImageVector, String> = when (type) {
     CallLog.Calls.OUTGOING_TYPE -> Icons.AutoMirrored.Filled.CallMade to "Outgoing"
     CallLog.Calls.MISSED_TYPE -> Icons.AutoMirrored.Filled.CallMissed to "Missed"
     CallLog.Calls.REJECTED_TYPE, CallLog.Calls.BLOCKED_TYPE -> Icons.Filled.Block to "Rejected"
