@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dialer</string>
+    <string name="channel_incoming">Incoming calls</string>
+    <string name="channel_ongoing">Ongoing call</string>
+    <string name="hang_up">Hang up</string>
+    <string name="unknown_caller">Unknown</string>
+    <string name="private_number">Private number</string>
+</resources>
